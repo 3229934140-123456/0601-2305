@@ -5,6 +5,14 @@ import type { Case, Evidence, Communication, Liability, Cost, CaseFilters, Stati
 import { generateAllMockData, generateMockCases } from '@/utils/mock';
 import { generateId, generateCaseNo, isCaseOverdue } from '@/utils/format';
 
+interface StatisticsFilters {
+  vesselName?: string;
+  port?: string;
+  damageType?: DamageType | '';
+  startDate?: string;
+  endDate?: string;
+}
+
 interface CaseState {
   cases: Case[];
   evidenceMap: Record<string, Evidence[]>;
@@ -26,7 +34,7 @@ interface CaseState {
   addEvidence: (caseId: string, file: Partial<Evidence>) => void;
   addCommunication: (caseId: string, msg: Partial<Communication>) => void;
   
-  updateLiability: (caseId: string, data: Partial<Liability>) => void;
+  updateLiability: (caseId: string, data: Partial<Liability> & { surveyorName?: string }) => void;
   updateCost: (caseId: string, data: Partial<Cost>) => void;
   
   setFilters: (filters: Partial<CaseFilters>) => void;
@@ -34,6 +42,7 @@ interface CaseState {
   getFilteredCases: () => Case[];
   
   getStatistics: () => StatisticsData;
+  getFilteredStatistics: (filters: StatisticsFilters) => StatisticsData;
   getOverdueCases: () => Case[];
   
   resetData: () => void;
@@ -171,26 +180,36 @@ export const useCaseStore = create<CaseState>()(
 
       updateLiability: (caseId, data) => {
         set(state => ({
-          cases: state.cases.map(c => 
-            c.id === caseId 
-              ? { 
-                  ...c, 
-                  liability: {
-                    id: generateId(),
-                    caseId,
-                    surveyorId: '',
-                    surveyOpinion: '',
-                    liableParty: '',
-                    liabilityRatio: '',
-                    damageReason: '',
-                    suggestion: '',
-                    ...c.liability,
-                    ...data,
-                  } as Liability,
-                  status: c.status === 'pending' || c.status === 'surveying' ? 'judging' : c.status,
-                } 
-              : c
-          ),
+          cases: state.cases.map(c => {
+            if (c.id !== caseId) return c;
+            
+            const updatedCase = { ...c };
+            const { surveyorName, ...liabilityData } = data;
+            
+            if (surveyorName) {
+              updatedCase.surveyor = surveyorName;
+            }
+            
+            updatedCase.liability = {
+              id: generateId(),
+              caseId,
+              surveyorId: '',
+              surveyOpinion: '',
+              liableParty: '',
+              liabilityRatio: '',
+              damageReason: '',
+              suggestion: '',
+              ...c.liability,
+              ...liabilityData,
+            } as Liability;
+            
+            const earlyStatuses: CaseStatus[] = ['pending', 'surveying'];
+            if (liabilityData.surveyOpinion && earlyStatuses.includes(c.status)) {
+              updatedCase.status = 'judging';
+            }
+            
+            return updatedCase;
+          }),
         }));
       },
 
@@ -311,6 +330,82 @@ export const useCaseStore = create<CaseState>()(
         
         return {
           totalCases: cases.length,
+          settledCases: settledCases.length,
+          totalAmount,
+          pendingCases: pendingCases.length,
+          overdueCases: overdueCases.length,
+          monthlyAmount,
+          damageTypeDistribution,
+          portDistribution,
+          statusDistribution,
+          averageProcessingDays,
+        };
+      },
+
+      getFilteredStatistics: (filters) => {
+        const { cases } = get();
+        const now = new Date();
+        
+        const filteredCases = cases.filter(c => {
+          if (filters.vesselName && c.vesselName !== filters.vesselName) return false;
+          if (filters.port && c.loadPort !== filters.port && c.dischargePort !== filters.port) return false;
+          if (filters.damageType && c.damageType !== filters.damageType) return false;
+          if (filters.startDate && parseISO(c.reportTime) < parseISO(filters.startDate)) return false;
+          if (filters.endDate && parseISO(c.reportTime) > parseISO(filters.endDate)) return false;
+          return true;
+        });
+        
+        const settledCases = filteredCases.filter(c => c.status === 'settled' || c.status === 'closed');
+        const pendingCases = filteredCases.filter(c => c.status !== 'settled' && c.status !== 'closed');
+        const overdueCases = filteredCases.filter(c => isCaseOverdue(c));
+        
+        const totalAmount = settledCases.reduce((sum, c) => sum + (c.cost?.totalAmount || 0), 0);
+        
+        const monthlyAmount: { month: string; amount: number }[] = [];
+        for (let i = 5; i >= 0; i--) {
+          const monthStart = subMonths(now, i);
+          const monthEnd = subMonths(now, i - 1);
+          const monthKey = format(monthStart, 'yyyy-MM');
+          const monthCases = settledCases.filter(c => {
+            const closedDate = parseISO(c.createdAt);
+            return closedDate >= monthStart && closedDate < monthEnd;
+          });
+          const amount = monthCases.reduce((sum, c) => sum + (c.cost?.totalAmount || 0), 0);
+          monthlyAmount.push({ month: monthKey, amount });
+        }
+        
+        const damageTypeCounts: Record<DamageType, number> = {
+          damage: 0, shortage: 0, wet: 0, contamination: 0, other: 0,
+        };
+        filteredCases.forEach(c => { damageTypeCounts[c.damageType]++; });
+        const damageTypeDistribution = Object.entries(damageTypeCounts)
+          .map(([type, count]) => ({ type: type as DamageType, count }));
+        
+        const portCounts: Record<string, number> = {};
+        filteredCases.forEach(c => {
+          portCounts[c.dischargePort] = (portCounts[c.dischargePort] || 0) + 1;
+        });
+        const portDistribution = Object.entries(portCounts)
+          .map(([port, count]) => ({ port, count }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 6);
+        
+        const statusCounts: Record<CaseStatus, number> = {
+          pending: 0, surveying: 0, judging: 0, negotiating: 0, settled: 0, closed: 0,
+        };
+        filteredCases.forEach(c => { statusCounts[c.status]++; });
+        const statusDistribution = Object.entries(statusCounts)
+          .map(([status, count]) => ({ status: status as CaseStatus, count }));
+        
+        const processingDays = settledCases.map(c => 
+          differenceInDays(parseISO(c.deadline), parseISO(c.createdAt))
+        );
+        const averageProcessingDays = processingDays.length > 0
+          ? Math.round(processingDays.reduce((a, b) => a + b, 0) / processingDays.length)
+          : 0;
+        
+        return {
+          totalCases: filteredCases.length,
           settledCases: settledCases.length,
           totalAmount,
           pendingCases: pendingCases.length,

@@ -24,10 +24,12 @@ import { formatISO } from 'date-fns';
 export default function CostAccount() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { cases, updateCost, updateCaseStatus, currentUser } = useCaseStore();
+  const { cases, getEvidence, getCommunications, updateCost, updateCaseStatus, currentUser } = useCaseStore();
   
   const caseItem = cases.find(c => c.id === id);
   const existingCost = caseItem?.cost;
+  const evidence = id ? getEvidence(id) : [];
+  const communications = id ? getCommunications(id) : [];
   
   const [formData, setFormData] = useState({
     cargoLoss: existingCost?.cargoLoss || 0,
@@ -101,7 +103,7 @@ export default function CostAccount() {
 
   const handleExport = () => {
     if (caseItem) {
-      exportCaseDetailsToExcel(caseItem);
+      exportCaseDetailsToExcel(caseItem, evidence, communications);
     }
   };
 

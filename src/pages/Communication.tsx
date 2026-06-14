@@ -18,10 +18,11 @@ import { formatISO } from 'date-fns';
 export default function Communication() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { cases, getCommunications, addCommunication, currentUser } = useCaseStore();
+  const { cases, getCommunications, getEvidence, addCommunication, currentUser } = useCaseStore();
   
   const caseItem = cases.find(c => c.id === id);
   const communications = id ? getCommunications(id) : [];
+  const evidence = id ? getEvidence(id) : [];
   
   const [message, setMessage] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -54,7 +55,7 @@ export default function Communication() {
 
   const handleExport = () => {
     if (caseItem) {
-      exportCaseDetailsToExcel(caseItem);
+      exportCaseDetailsToExcel(caseItem, evidence, communications);
     }
   };
 

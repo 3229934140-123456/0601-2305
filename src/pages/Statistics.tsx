@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { 
   Chart as ChartJS,
   CategoryScale,
@@ -21,10 +21,21 @@ import {
   DollarSign,
   Clock,
   MapPin,
-  AlertCircle
+  AlertCircle,
+  Filter,
+  X,
+  RotateCcw,
+  Ship
 } from 'lucide-react';
 import { useCaseStore } from '@/store/useCaseStore';
-import { formatCurrency, damageTypeMap, statusMap } from '@/utils/format';
+import { 
+  formatCurrency, 
+  damageTypeMap, 
+  statusMap, 
+  getVesselList, 
+  getPortList 
+} from '@/utils/format';
+import type { DamageType } from '@/types';
 
 ChartJS.register(
   CategoryScale,
@@ -39,9 +50,53 @@ ChartJS.register(
   Filler
 );
 
+interface StatsFilters {
+  vesselName: string;
+  port: string;
+  damageType: DamageType | '';
+  startDate: string;
+  endDate: string;
+}
+
+const initialFilters: StatsFilters = {
+  vesselName: '',
+  port: '',
+  damageType: '',
+  startDate: '',
+  endDate: '',
+};
+
 export default function Statistics() {
-  const { getStatistics, cases } = useCaseStore();
-  const stats = getStatistics();
+  const { getFilteredStatistics } = useCaseStore();
+  const [filters, setFilters] = useState<StatsFilters>(initialFilters);
+  const [activeFilters, setActiveFilters] = useState<StatsFilters>(initialFilters);
+  
+  const vessels = getVesselList();
+  const ports = getPortList();
+  const damageTypes = Object.entries(damageTypeMap).map(([key, val]) => ({
+    value: key as DamageType,
+    label: val.label,
+  }));
+  
+  const stats = useMemo(() => {
+    return getFilteredStatistics(activeFilters);
+  }, [activeFilters, getFilteredStatistics]);
+  
+  const hasActiveFilters = activeFilters.vesselName || activeFilters.port || 
+    activeFilters.damageType || activeFilters.startDate || activeFilters.endDate;
+  
+  const handleFilterChange = (key: keyof StatsFilters, value: string) => {
+    setFilters(prev => ({ ...prev, [key]: value }));
+  };
+  
+  const handleApplyFilters = () => {
+    setActiveFilters({ ...filters });
+  };
+  
+  const handleResetFilters = () => {
+    setFilters(initialFilters);
+    setActiveFilters(initialFilters);
+  };
   
   const lineChartData = useMemo(() => ({
     labels: stats.monthlyAmount.map(m => m.month),
@@ -80,10 +135,14 @@ export default function Statistics() {
   };
   
   const damageChartData = useMemo(() => ({
-    labels: stats.damageTypeDistribution.map(d => damageTypeMap[d.type].label),
+    labels: stats.damageTypeDistribution
+      .filter(d => d.count > 0)
+      .map(d => damageTypeMap[d.type].label),
     datasets: [{
       label: '案件数量',
-      data: stats.damageTypeDistribution.map(d => d.count),
+      data: stats.damageTypeDistribution
+        .filter(d => d.count > 0)
+        .map(d => d.count),
       backgroundColor: [
         '#EF4444',
         '#F59E0B',
@@ -131,21 +190,27 @@ export default function Statistics() {
   };
   
   const statusChartData = useMemo(() => ({
-    labels: stats.statusDistribution.map(s => statusMap[s.status].label),
+    labels: stats.statusDistribution
+      .filter(s => s.count > 0)
+      .map(s => statusMap[s.status].label),
     datasets: [{
       label: '案件数量',
-      data: stats.statusDistribution.map(s => s.count),
-      backgroundColor: stats.statusDistribution.map(s => {
-        const colors: Record<string, string> = {
-          pending: '#F59E0B',
-          surveying: '#0EA5E9',
-          judging: '#8B5CF6',
-          negotiating: '#F97316',
-          settled: '#10B981',
-          closed: '#6B7280',
-        };
-        return colors[s.status] || '#6B7280';
-      }),
+      data: stats.statusDistribution
+        .filter(s => s.count > 0)
+        .map(s => s.count),
+      backgroundColor: stats.statusDistribution
+        .filter(s => s.count > 0)
+        .map(s => {
+          const colors: Record<string, string> = {
+            pending: '#F59E0B',
+            surveying: '#0EA5E9',
+            judging: '#8B5CF6',
+            negotiating: '#F97316',
+            settled: '#10B981',
+            closed: '#6B7280',
+          };
+          return colors[s.status] || '#6B7280';
+        }),
     }],
   }), [stats.statusDistribution]);
 
@@ -200,6 +265,132 @@ export default function Statistics() {
         <div>
           <h1 className="text-2xl font-bold font-display">结案统计</h1>
           <p className="text-sm text-slate-500">赔付金额统计、案件状态分布、高发原因复盘</p>
+        </div>
+      </div>
+      
+      <div className="card p-6">
+        <div className="flex items-center gap-2 mb-4">
+          <Filter size={18} className="text-primary-600" />
+          <h3 className="font-semibold">分析筛选</h3>
+          {hasActiveFilters && (
+            <button 
+              onClick={handleResetFilters}
+              className="ml-auto text-sm text-slate-500 hover:text-primary-600 flex items-center gap-1"
+            >
+              <RotateCcw size={14} />
+              重置筛选
+            </button>
+          )}
+        </div>
+        
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-4">
+          <div>
+            <label className="input-label">船名</label>
+            <select
+              value={filters.vesselName}
+              onChange={(e) => handleFilterChange('vesselName', e.target.value)}
+              className="input-field"
+            >
+              <option value="">全部船名</option>
+              {vessels.map(v => (
+                <option key={v} value={v}>{v}</option>
+              ))}
+            </select>
+          </div>
+          
+          <div>
+            <label className="input-label">港口</label>
+            <select
+              value={filters.port}
+              onChange={(e) => handleFilterChange('port', e.target.value)}
+              className="input-field"
+            >
+              <option value="">全部港口</option>
+              {ports.map(p => (
+                <option key={p} value={p}>{p}</option>
+              ))}
+            </select>
+          </div>
+          
+          <div>
+            <label className="input-label">损坏类型</label>
+            <select
+              value={filters.damageType}
+              onChange={(e) => handleFilterChange('damageType', e.target.value as DamageType | '')}
+              className="input-field"
+            >
+              <option value="">全部类型</option>
+              {damageTypes.map(d => (
+                <option key={d.value} value={d.value}>{d.label}</option>
+              ))}
+            </select>
+          </div>
+          
+          <div>
+            <label className="input-label">开始日期</label>
+            <input
+              type="date"
+              value={filters.startDate}
+              onChange={(e) => handleFilterChange('startDate', e.target.value)}
+              className="input-field"
+            />
+          </div>
+          
+          <div>
+            <label className="input-label">结束日期</label>
+            <input
+              type="date"
+              value={filters.endDate}
+              onChange={(e) => handleFilterChange('endDate', e.target.value)}
+              className="input-field"
+            />
+          </div>
+        </div>
+        
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 flex-wrap">
+            {activeFilters.vesselName && (
+              <span className="inline-flex items-center gap-1 px-3 py-1 bg-primary-100 text-primary-700 text-sm">
+                <Ship size={12} />
+                {activeFilters.vesselName}
+                <button onClick={() => handleFilterChange('vesselName', '')} className="ml-1 hover:text-primary-900">
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {activeFilters.port && (
+              <span className="inline-flex items-center gap-1 px-3 py-1 bg-primary-100 text-primary-700 text-sm">
+                <MapPin size={12} />
+                {activeFilters.port}
+                <button onClick={() => handleFilterChange('port', '')} className="ml-1 hover:text-primary-900">
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {activeFilters.damageType && (
+              <span className="inline-flex items-center gap-1 px-3 py-1 bg-primary-100 text-primary-700 text-sm">
+                <AlertCircle size={12} />
+                {damageTypeMap[activeFilters.damageType].label}
+                <button onClick={() => handleFilterChange('damageType', '')} className="ml-1 hover:text-primary-900">
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {(activeFilters.startDate || activeFilters.endDate) && (
+              <span className="inline-flex items-center gap-1 px-3 py-1 bg-primary-100 text-primary-700 text-sm">
+                <Clock size={12} />
+                {activeFilters.startDate || '不限'} 至 {activeFilters.endDate || '不限'}
+              </span>
+            )}
+            {!hasActiveFilters && (
+              <span className="text-sm text-slate-400">未筛选 - 显示全部数据</span>
+            )}
+          </div>
+          
+          <button onClick={handleApplyFilters} className="btn btn-primary text-sm">
+            <Filter size={14} />
+            应用筛选
+          </button>
         </div>
       </div>
       

@@ -10,14 +10,17 @@ import {
   Clock,
   Scale,
   ArrowRight,
-  ChevronDown
+  ChevronDown,
+  RotateCcw,
+  AlertTriangle
 } from 'lucide-react';
 import { useCaseStore } from '@/store/useCaseStore';
 import CaseHeader from '@/components/CaseHeader';
 import Timeline from '@/components/Timeline';
 import StatusBadge from '@/components/StatusBadge';
-import { getSurveyorList, formatDate, formatCurrency } from '@/utils/format';
+import { getSurveyorList, formatDate, formatCurrency, statusMap } from '@/utils/format';
 import type { TimelineItem } from '@/components/Timeline';
+import type { CaseStatus } from '@/types';
 
 const liableParties = ['承运人', '码头', '保险公司', '货主', '第三方'];
 const damageReasons = [
@@ -90,12 +93,14 @@ export default function Liability() {
     if (!id) return;
     updateLiability(id, {
       surveyorId: surveyor.id,
+      surveyorName: surveyor.name,
     });
     setFormData(prev => ({
       ...prev,
       surveyorId: surveyor.id,
       surveyorName: surveyor.name,
     }));
+    updateCaseStatus(id, 'surveying');
     setShowSurveyorModal(false);
   };
 
@@ -111,7 +116,15 @@ export default function Liability() {
       confirmTime: new Date().toISOString(),
     });
     
-    if (caseItem?.status !== 'judging') {
+    const earlyStatuses: CaseStatus[] = ['pending', 'surveying'];
+    if (caseItem && earlyStatuses.includes(caseItem.status)) {
+      updateCaseStatus(id, 'judging');
+    }
+  };
+
+  const handleReopen = () => {
+    if (!id) return;
+    if (confirm('确定要重新处理此案件吗？案件状态将回退到责任判定中。')) {
       updateCaseStatus(id, 'judging');
     }
   };
@@ -125,9 +138,25 @@ export default function Liability() {
     return <div className="text-center py-16 text-slate-500">案件不存在</div>;
   }
 
+  const isAdvancedStatus = caseItem && ['negotiating', 'settled', 'closed'].includes(caseItem.status);
+
   return (
     <div className="space-y-6">
       <CaseHeader />
+      
+      {isAdvancedStatus && (
+        <div className="bg-amber-50 border border-amber-200 p-4 flex items-start gap-3">
+          <AlertTriangle size={20} className="text-amber-600 flex-shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="text-amber-800 font-medium">案件已进入{isAdvancedStatus ? '协商' : ''}阶段</p>
+            <p className="text-sm text-amber-700 mt-1">当前案件状态为「{caseItem?.status && statusMap[caseItem.status]?.label}」，保存责任判定意见不会自动回退状态。如需重新处理，请点击右侧按钮。</p>
+          </div>
+          <button onClick={handleReopen} className="btn btn-secondary text-sm">
+            <RotateCcw size={14} />
+            重新处理
+          </button>
+        </div>
+      )}
       
       <div className="flex items-center justify-between">
         <div>
